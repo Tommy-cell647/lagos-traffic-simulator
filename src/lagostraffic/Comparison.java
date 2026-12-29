@@ -102,8 +102,8 @@ final class Comparison {
     static void tune() {
         List<FixedTimeController.Plan> plans = new ArrayList<>();
         for (double main : new double[] {30, 40, 55}) {
-            for (double cross : new double[] {20, 30, 40}) {
-                for (double left : new double[] {10, 15, 20, 27}) {
+            for (double cross : new double[] {30, 40, 52}) {
+                for (double left : new double[] {15, 20, 27}) {
                     plans.add(new FixedTimeController.Plan(main, left, cross, left, 0));
                 }
             }

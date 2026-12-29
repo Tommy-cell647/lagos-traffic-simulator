@@ -23,7 +23,7 @@ final class FixedTimeController implements SignalController {
     }
 
     /** Best all-round plan found by "tune" (see README), so the baseline is a fair one. */
-    static final Plan DEFAULT_PLAN = new Plan(30, 20, 30, 20, 19);
+    static final Plan DEFAULT_PLAN = new Plan(40, 20, 40, 20, 19);
 
     private final Plan plan;
 

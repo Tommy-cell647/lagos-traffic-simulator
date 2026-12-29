@@ -1,7 +1,11 @@
 package lagostraffic;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 
 /** Plain-Java tests, so no extra libraries are needed. Exits with 1 if any fail. */
@@ -27,6 +31,10 @@ public final class SimulationTests {
         test("congestion is detected when a road is blocked", SimulationTests::detectsCongestion);
         test("light traffic raises no congestion alert", SimulationTests::noFalseAlerts);
         test("emergency vehicle is given green", SimulationTests::emergencyGetsGreen);
+        test("the city never locks up for good", SimulationTests::networkAlwaysDrains);
+        test("flyover skips the traffic lights", SimulationTests::flyoverSkipsTheLights);
+        test("traffic merges where the flyover comes down", SimulationTests::mergingTrafficFlows);
+        test("drivers choose different routes", SimulationTests::driversChooseDifferentRoutes);
         test("priority cuts emergency delay", SimulationTests::priorityCutsEmergencyDelay);
         System.out.println(failures == 0 ? "All tests passed" : failures + " test(s) failed");
         if (failures > 0) System.exit(1);
@@ -50,26 +58,25 @@ public final class SimulationTests {
         return new Simulation(scenario, Simulation.generateTrips(scenario, 7, duration), mode.create());
     }
 
-    /** A car going straight across the map from the Ikeja side, along the middle row. */
+    /** A vehicle going straight along the top expressway from the Ikeja side. */
     private static Trip straightTrip(double time, VehicleType type) {
-        RoadNetwork network = new RoadNetwork();
-        List<Integer> ids = new ArrayList<>();
-        ids.add(network.grid[1][0].incoming.get(Direction.EAST).id);
-        for (int c = 0; c < RoadNetwork.COLUMNS; c++) {
-            ids.add(network.grid[1][c].outgoing.get(Direction.EAST).id);
-        }
-        return new Trip(time, type, ids, 1);
+        return new Trip(time, type, straightOn(new RoadNetwork().grid[0][0], Direction.EAST), 1);
     }
 
-    /** A car going straight down the first column. */
+    /** A car going straight down the street through Gbagada, the second junction. */
     private static Trip crossTrip(double time) {
-        RoadNetwork network = new RoadNetwork();
+        return new Trip(time, VehicleType.CAR, straightOn(new RoadNetwork().grid[0][1], Direction.SOUTH), 1);
+    }
+
+    /** Road ids from the edge of the map straight through a junction to the far edge. */
+    private static List<Integer> straightOn(Junction first, Direction direction) {
         List<Integer> ids = new ArrayList<>();
-        ids.add(network.grid[0][0].incoming.get(Direction.SOUTH).id);
-        for (int r = 0; r < RoadNetwork.ROWS; r++) {
-            ids.add(network.grid[r][0].outgoing.get(Direction.SOUTH).id);
+        Road road = first.arriving(direction);
+        while (road != null) {
+            ids.add(road.id);
+            road = road.isExit() ? null : road.to.leaving(road.endHeading);
         }
-        return new Trip(time, VehicleType.CAR, ids, 1);
+        return ids;
     }
 
     private static void sameSeedSameResult() {
@@ -111,9 +118,10 @@ public final class SimulationTests {
                 if (v.routeIndex == legs[i]) continue;
                 crossings++;
                 Road old = v.previousRoad;
+                if (!old.to.isSignalled()) continue;
                 TrafficSignal signal = old.to.signal;
                 check(signal.state() != TrafficSignal.State.ALL_RED, "crossed during all-red");
-                check(signal.phase() == Phase.of(old.heading, v.movementAt(legs[i])), "crossed on red");
+                check(signal.phase() == Phase.of(old.endHeading, v.movementAt(legs[i])), "crossed on red");
             }
         }
         check(crossings > 500, "too few crossings to be a useful test: " + crossings);
@@ -185,7 +193,7 @@ public final class SimulationTests {
         for (int i = 0; i < 40; i++) trips.add(crossTrip(i * 4));
         Simulation s = new Simulation(Scenario.OFF_PEAK, trips, ControlMode.ADAPTIVE.create());
         s.runUntil(120);
-        check(s.network.grid[0][0].signal.phase() == Phase.CROSS_THROUGH, "busy road did not get green");
+        check(s.network.grid[0][1].signal.phase() == Phase.CROSS_THROUGH, "busy road did not get green");
         check(s.network.grid[0][3].signal.phase() == Phase.MAIN_THROUGH, "empty junction changed");
     }
 
@@ -197,7 +205,7 @@ public final class SimulationTests {
             if (i == 10) trips.add(crossTrip(20));
         }
         Simulation s = new Simulation(Scenario.OFF_PEAK, trips, ControlMode.ADAPTIVE.create());
-        TrafficSignal signal = s.network.grid[1][0].signal;
+        TrafficSignal signal = s.network.grid[0][1].signal;
         double served = -1;
         while (s.time() < 400 && served < 0) {
             s.step();
@@ -212,7 +220,7 @@ public final class SimulationTests {
         // A light that never leaves the main road blocks the side road.
         Simulation s = new Simulation(Scenario.OFF_PEAK, trips, (junction, now) -> { });
         s.runUntil(300);
-        Road blocked = s.network.grid[0][0].incoming.get(Direction.SOUTH);
+        Road blocked = s.network.grid[0][1].arriving(Direction.SOUTH);
         check(s.congestion.isAlerting(blocked), "no alert on the blocked road");
         check(s.congestion.level(blocked) == CongestionLevel.GRIDLOCK,
             "level was " + s.congestion.level(blocked));
@@ -233,10 +241,80 @@ public final class SimulationTests {
         trips.sort((a, b) -> Double.compare(a.startTime(), b.startTime()));
         Simulation s = new Simulation(Scenario.OFF_PEAK, trips, ControlMode.ADAPTIVE_PRIORITY.create());
         s.runUntil(59);
-        TrafficSignal signal = s.network.grid[1][0].signal;
-        check(signal.phase() == Phase.CROSS_THROUGH, "test setup: side road should have green");
-        s.runUntil(72);
-        check(signal.phase() == Phase.MAIN_THROUGH, "ambulance was not given green");
+        check(s.network.grid[0][1].signal.phase() == Phase.CROSS_THROUGH,
+            "test setup: side road should have green");
+        s.runUntil(150);
+        double delay = s.result().emergencyDelay();
+        check(delay < 15, "ambulance was held up for " + delay + " s");
+    }
+
+    private static void networkAlwaysDrains() {
+        // Stop adding traffic after an hour; every vehicle must still get home.
+        ControlMode[] modes = ControlMode.values();
+        List<String> stuck = IntStream.range(0, modes.length * 12).parallel().mapToObj(i -> {
+            Scenario scenario = i % 2 == 0 ? Scenario.MORNING_RUSH : Scenario.EVENING_RUSH;
+            int seed = 1 + i % 12 / 2;
+            List<Trip> trips = Simulation.generateTrips(scenario, seed, 3600);
+            Simulation s = new Simulation(scenario, trips, modes[i / 12].create());
+            s.runUntil(9000);
+            int left = s.result().started() - s.result().completed();
+            return left == 0 ? "" : modes[i / 12] + ", " + scenario + ", seed " + seed + ": " + left + " stuck";
+        }).filter(message -> !message.isEmpty()).toList();
+        check(stuck.isEmpty(), String.join("; ", stuck));
+    }
+
+    private static void flyoverSkipsTheLights() {
+        // The lights never change, and the flyover does not depend on them.
+        RoadNetwork map = new RoadNetwork();
+        Road flyover = map.roads.stream()
+            .filter(road -> road.type == RoadType.FLYOVER && road.heading == Direction.EAST)
+            .findFirst().orElseThrow();
+        Road approach = flyover.from.arriving(Direction.EAST);
+        check(flyover.to.leaving(Direction.EAST).to == map.grid[1][3], "flyover comes down in the wrong place");
+        List<Integer> over = List.of(map.grid[1][0].arriving(Direction.EAST).id, approach.id, flyover.id,
+            flyover.to.leaving(Direction.EAST).id, map.grid[1][3].leaving(Direction.EAST).id);
+        Simulation s = new Simulation(Scenario.OFF_PEAK, List.of(new Trip(0, VehicleType.CAR, over, 1)),
+            (junction, now) -> { });
+        s.runUntil(200);
+        check(s.result().completed() == 1, "car did not finish");
+        check(s.result().delay() < 20, "car was delayed " + s.result().delay() + " s");
+    }
+
+    private static void mergingTrafficFlows() {
+        // Two steady streams join where the flyover comes down.
+        RoadNetwork map = new RoadNetwork();
+        Road flyover = map.roads.stream()
+            .filter(road -> road.type == RoadType.FLYOVER && road.heading == Direction.EAST)
+            .findFirst().orElseThrow();
+        List<Integer> under = straightOn(map.grid[1][0], Direction.EAST);
+        List<Integer> over = List.of(under.get(0), under.get(1), flyover.id,
+            under.get(under.size() - 2), under.get(under.size() - 1));
+        List<Trip> trips = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            trips.add(new Trip(i * 3, VehicleType.CAR, i % 2 == 0 ? over : under, i));
+        }
+        Simulation s = new Simulation(Scenario.OFF_PEAK, trips, (junction, now) -> { });
+        s.runUntil(500);
+        check(s.result().completed() == 100, "only " + s.result().completed() + " of 100 got through");
+    }
+
+    private static void driversChooseDifferentRoutes() {
+        RoadNetwork map = new RoadNetwork();
+        int start = map.grid[1][0].arriving(Direction.EAST).id;
+        int end = map.grid[1][3].leaving(Direction.EAST).id;
+        Set<List<Integer>> routes = new HashSet<>();
+        Set<RoadType> used = EnumSet.noneOf(RoadType.class);
+        for (Trip trip : Simulation.generateTrips(Scenario.MORNING_RUSH, 7, 3600)) {
+            List<Integer> ids = trip.roadIds();
+            for (int i = 0; i < ids.size(); i++) {
+                Road road = map.roads.get(ids.get(i));
+                used.add(road.type);
+                if (i > 0) check(map.roads.get(ids.get(i - 1)).to == road.from, "route has a gap");
+            }
+            if (ids.get(0) == start && ids.get(ids.size() - 1) == end) routes.add(ids);
+        }
+        check(used.size() == RoadType.values().length, "roads used: " + used);
+        check(routes.size() >= 3, "only " + routes.size() + " routes from Maryland to Ebute Metta");
     }
 
     private static void priorityCutsEmergencyDelay() {

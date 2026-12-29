@@ -33,23 +33,24 @@ final class DemandGenerator {
                 // Demand rises to a peak half way through the run, then falls.
                 double level = 0.6 + 0.6 * Math.sin(Math.PI * time / duration);
                 if (random.nextDouble() * 1.2 < level) {
-                    trips.add(new Trip(time, randomType(), route(entry), random.nextLong()));
+                    VehicleType type = randomType();
+                    trips.add(new Trip(time, type, route(entry, type), random.nextLong()));
                 }
             }
         }
         double time = 60;
         while (time < duration) {
-            trips.add(emergencyTrip(time));
+            boolean ambulance = random.nextDouble() < 0.7;
+            trips.add(emergencyTrip(time, ambulance ? VehicleType.AMBULANCE : VehicleType.FIRE_ENGINE));
             time += SECONDS_BETWEEN_EMERGENCIES * (0.5 + random.nextDouble());
         }
         trips.sort(Comparator.comparingDouble(Trip::startTime));
         return trips;
     }
 
-    Trip emergencyTrip(double time) {
-        VehicleType type = random.nextDouble() < 0.7 ? VehicleType.AMBULANCE : VehicleType.FIRE_ENGINE;
+    Trip emergencyTrip(double time, VehicleType type) {
         Road entry = network.entries.get(random.nextInt(network.entries.size()));
-        return new Trip(time, type, route(entry), random.nextLong());
+        return new Trip(time, type, route(entry, type), random.nextLong());
     }
 
     private VehicleType randomType() {
@@ -61,33 +62,29 @@ final class DemandGenerator {
         return VehicleType.TRUCK;
     }
 
-    /** Picks a destination, then a shortest path to it, preferring to keep straight. */
-    private List<Integer> route(Road entry) {
+    /**
+     * Picks a destination, then the route this driver believes is quickest.
+     * Each driver judges roads a little differently, so traffic between the
+     * same two places spreads over main roads, streets, flyovers and the bridge.
+     */
+    private List<Integer> route(Road entry, VehicleType type) {
         Road exit = pickExit(entry);
-        List<Integer> ids = new ArrayList<>();
-        ids.add(entry.id);
-        Junction here = entry.to;
-        Direction heading = entry.heading;
-        while (here != exit.from) {
-            Direction horizontal = exit.from.column > here.column ? Direction.EAST
-                : exit.from.column < here.column ? Direction.WEST : null;
-            Direction vertical = exit.from.row > here.row ? Direction.SOUTH
-                : exit.from.row < here.row ? Direction.NORTH : null;
-            Direction next;
-            if (horizontal == null) next = vertical;
-            else if (vertical == null) next = horizontal;
-            else {
-                boolean keepStraight = random.nextDouble() < 0.7;
-                boolean goingHorizontal = heading.isEastWest();
-                next = keepStraight == goingHorizontal ? horizontal : vertical;
-            }
-            Road road = here.outgoing.get(next);
-            ids.add(road.id);
-            here = road.to;
-            heading = next;
+        double[] cost = new double[network.roads.size()];
+        for (Road road : network.roads) {
+            cost[road.id] = RouteFinder.expectedSeconds(road) * reluctance(type, road.type)
+                * (0.5 + random.nextDouble());
         }
-        ids.add(exit.id);
-        return List.copyOf(ids);
+        List<Road> roads = RouteFinder.find(network, entry, exit, cost);
+        if (roads.isEmpty()) throw new IllegalStateException("No route to " + exit.name);
+        return roads.stream().map(road -> road.id).toList();
+    }
+
+    /** Danfos keep to roads with passengers; kekes keep off fast and raised roads. */
+    private static double reluctance(VehicleType vehicle, RoadType road) {
+        boolean raised = road == RoadType.FLYOVER || road == RoadType.BRIDGE;
+        if (vehicle == VehicleType.DANFO && raised) return 3;
+        if (vehicle == VehicleType.KEKE && (raised || road == RoadType.EXPRESSWAY)) return 6;
+        return 1;
     }
 
     private Road pickExit(Road entry) {
@@ -106,7 +103,7 @@ final class DemandGenerator {
     }
 
     private double weight(Road entry, Road exit) {
-        boolean uTurn = exit.from == entry.to && exit.heading == entry.heading.opposite();
+        boolean uTurn = exit.from == entry.to && exit.heading == entry.endHeading.opposite();
         return uTurn ? 0 : scenario.exitWeight[exit.heading.ordinal()];
     }
 }

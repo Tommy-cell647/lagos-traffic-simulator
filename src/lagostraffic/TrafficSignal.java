@@ -60,7 +60,7 @@ final class TrafficSignal {
         if (wanted != phase) return false;
         return switch (state) {
             case GREEN -> true;
-            case YELLOW -> distanceToLine < speed * speed / 6;
+            case YELLOW -> distanceToLine < Math.min(speed * speed / 6, speed * (YELLOW_SECONDS - elapsed));
             case ALL_RED -> false;
         };
     }

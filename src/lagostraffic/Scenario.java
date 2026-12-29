@@ -32,7 +32,7 @@ enum Scenario {
 
     void applyConditions(RoadNetwork network) {
         for (Road road : network.roads) road.speedFactor = speedFactor;
-        if (flooded) network.grid[1][1].outgoing.get(Direction.EAST).speedFactor = 0.3;
+        if (flooded) network.grid[1][1].leaving(Direction.EAST).speedFactor = 0.3;
     }
 
     @Override

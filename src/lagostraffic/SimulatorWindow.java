@@ -39,13 +39,14 @@ final class SimulatorWindow {
     /** One half of the window: a simulation, its map and its live figures. */
     private static final class View {
         final JComboBox<ControlMode> mode = new JComboBox<>(ControlMode.values());
-        final NetworkPanel map = new NetworkPanel();
+        final NetworkPanel map;
         final JLabel[] values = new JLabel[4];
         final JLabel alerts = new JLabel(" ");
         final JPanel panel = new JPanel(new BorderLayout());
         Simulation simulation;
 
-        View(ControlMode initial) {
+        View(ControlMode initial, MapView position) {
+            map = new NetworkPanel(position);
             mode.setSelectedItem(initial);
             JPanel header = new JPanel(new BorderLayout(0, 6));
             header.setBackground(PANEL);
@@ -96,13 +97,14 @@ final class SimulatorWindow {
     }
 
     private final JFrame frame = new JFrame("Lagos traffic light simulator");
-    private final View left = new View(ControlMode.FIXED);
-    private final View right = new View(ControlMode.ADAPTIVE_PRIORITY);
+    private final MapView position = new MapView();
+    private final View left = new View(ControlMode.FIXED, position);
+    private final View right = new View(ControlMode.ADAPTIVE_PRIORITY, position);
     private final JPanel maps = new JPanel(new GridLayout(1, 2, 8, 0));
     private final JComboBox<Scenario> scenario = new JComboBox<>(Scenario.values());
     private final JLabel clock = label("00:00", TEXT, Font.BOLD, 18);
     private final JButton pause = new JButton("Pause");
-    private final JButton compare = new JButton("Run full comparison");
+    private final JButton compare = new JButton("Compare");
     private final Random random = new Random();
     private final Timer timer = new Timer(FRAME_MILLISECONDS, e -> tick());
     private DemandGenerator extraTrips;
@@ -136,6 +138,7 @@ final class SimulatorWindow {
         frame.add(legend(), BorderLayout.SOUTH);
         arrange("Both");
         restart();
+        showCloseUp();
         scenario.addActionListener(e -> restart());
         left.mode.addActionListener(e -> restart());
         right.mode.addActionListener(e -> restart());
@@ -143,6 +146,11 @@ final class SimulatorWindow {
         frame.setSize(1360, 760);
         frame.setLocationRelativeTo(null);
         return frame;
+    }
+
+    /** Opens where the flyover comes down before Ebute Metta, close enough to see the vehicles. */
+    private void showCloseUp() {
+        position.show(1165, 625, MapView.CLOSE_UP);
     }
 
     private JPanel controls() {
@@ -166,8 +174,8 @@ final class SimulatorWindow {
             seed = 1 + random.nextInt(1_000_000);
             restart();
         });
-        JButton ambulance = new JButton("Send emergency vehicle");
-        ambulance.addActionListener(e -> sendEmergency());
+        JButton ambulance = new JButton("Send ambulance");
+        ambulance.addActionListener(e -> sendAmbulance());
         compare.addActionListener(e -> runComparison());
 
         bar.add(clock);
@@ -177,6 +185,18 @@ final class SimulatorWindow {
         bar.add(speeds);
         bar.add(label("View", MUTED, Font.PLAIN, 13));
         bar.add(layout);
+        JButton zoomIn = new JButton("+");
+        zoomIn.addActionListener(e -> zoom(1.4));
+        JButton zoomOut = new JButton("-");
+        zoomOut.addActionListener(e -> zoom(1 / 1.4));
+        JButton wholeMap = new JButton("Whole map");
+        wholeMap.addActionListener(e -> position.showAll());
+        JButton closeUp = new JButton("Close-up");
+        closeUp.addActionListener(e -> showCloseUp());
+        bar.add(zoomIn);
+        bar.add(zoomOut);
+        bar.add(wholeMap);
+        bar.add(closeUp);
         bar.add(pause);
         bar.add(restart);
         bar.add(ambulance);
@@ -184,20 +204,24 @@ final class SimulatorWindow {
         return bar;
     }
 
+    private void zoom(double factor) {
+        NetworkPanel map = left.panel.getParent() == null ? right.map : left.map;
+        map.zoom(factor, map.getWidth() / 2.0, map.getHeight() / 2.0);
+    }
+
     private static JPanel legend() {
         JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 14, 6));
         bar.setBackground(PANEL);
-        for (CongestionLevel level : CongestionLevel.values()) addKey(bar, level.color, level.label);
+        for (CongestionLevel level : CongestionLevel.values()) addKey(bar, new Swatch(level.color), level.label);
         for (VehicleType type : VehicleType.values()) {
-            if (type == VehicleType.FIRE_ENGINE) continue;
-            addKey(bar, type.color, type.isEmergency() ? "Emergency (circled)" : type.label);
+            addKey(bar, VehicleIcon.asIcon(type), type.label);
         }
         return bar;
     }
 
-    private static void addKey(JPanel bar, Color color, String text) {
+    private static void addKey(JPanel bar, Icon icon, String text) {
         JLabel key = label(text, MUTED, Font.PLAIN, 12);
-        key.setIcon(new Swatch(color));
+        key.setIcon(icon);
         key.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 8));
         bar.add(key);
     }
@@ -243,8 +267,8 @@ final class SimulatorWindow {
         refresh();
     }
 
-    private void sendEmergency() {
-        Trip trip = extraTrips.emergencyTrip(left.simulation.time());
+    private void sendAmbulance() {
+        Trip trip = extraTrips.emergencyTrip(left.simulation.time(), VehicleType.AMBULANCE);
         left.simulation.add(trip);
         right.simulation.add(trip);
     }
@@ -284,7 +308,7 @@ final class SimulatorWindow {
             @Override
             protected void done() {
                 compare.setEnabled(true);
-                compare.setText("Run full comparison");
+                compare.setText("Compare");
                 try {
                     showComparison(chosen, get());
                 } catch (InterruptedException e) {

@@ -11,7 +11,8 @@ import java.util.List;
 final class CongestionMonitor {
     private static final double SMOOTHING_SECONDS = 30;
     private static final double SECONDS_BEFORE_ALERT = 30;
-    private static final double SLOW_SPEED = 0.3 * Road.SPEED_LIMIT;
+    /** Traffic below this share of the speed limit counts as slow. */
+    private static final double SLOW_SHARE = 0.3;
 
     record Alert(double time, Road road) {
     }
@@ -56,9 +57,9 @@ final class CongestionMonitor {
         for (List<Vehicle> lane : road.lanes) {
             double slow = 0;
             for (Vehicle v : lane) {
-                if (v.speed < SLOW_SPEED) slow += v.type.length + 2;
+                if (v.speed < SLOW_SHARE * road.type.speedLimit) slow += v.type.length + 2;
             }
-            worst = Math.max(worst, slow / Road.LENGTH);
+            worst = Math.max(worst, slow / road.length);
         }
         return Math.min(1, worst);
     }
